@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D Geometric Christmas Tree</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@400;700&display=swap');
+
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: #050505;
+            font-family: 'Cinzel', serif;
+            user-select: none;
+        }
+
+        #ui-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            z-index: 10;
+        }
+
+        h1 {
+            color: #d4af37;
+            font-size: 3rem;
+            margin-top: 30px;
+            letter-spacing: 5px;
+            text-shadow: 0 0 10px rgba(212, 175, 55, 0.5);
+            text-align: center;
+            font-weight: 700;
+        }
+
+        #subtitle {
+            color: #ffffff;
+            font-size: 1rem;
+            margin-top: -20px;
+            opacity: 0.8;
+            font-family: sans-serif;
+            letter-spacing: 2px;
+        }
+
+        #instruction {
+            position: absolute;
+            bottom: 30px;
+            color: rgba(255, 255, 255, 0.5);
+            font-family: sans-serif;
+            font-size: 0.9rem;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            transition: opacity 0.5s;
+        }
+
+        #loader {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: #000;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            color: #d4af37;
+            z-index: 100;
+            font-size: 1.5rem;
+            pointer-events: auto;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui-container">
+        <h1>MERRY CHRISTMAS</h1>
+        <p id="subtitle">Geometric Light Edition</p>
+        <div id="instruction">Click to Interact | Drag to Rotate</div>
+    </div>
+
+    <div id="loader">Preparing Magic...</div>
+
+    <audio id="bgm" loop>
+        <source src="https://assets.mixkit.co/music/preview/mixkit-christmas-magic-289.mp3" type="audio/mpeg">
+    </audio>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+        import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+        import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+
+        // --- Configuration ---
+        const CONFIG = {
+            // Increased to 4000 to ensure full coverage of complex Chinese characters
+            particleCount: 4000, 
+            treeHeight: 35,
+            treeRadius: 12,
+            colors: {
+                gold: new THREE.Color(0xffd700),
+                red: new THREE.Color(0xdc143c),
+                green: new THREE.Color(0x004d25),
+                white: new THREE.Color(0xffffff)
+            }
+        };
+
+        // --- Global Variables ---
+        let scene, camera, renderer, composer, controls;
+        let sphereMesh, cubeMesh, topStar;
+        let dummy = new THREE.Object3D();
+        
+        // State Management
+        let currentState = 0; // 0: Tree, 1: Explode, 2: Text
+        const states = ['TREE', 'EXPLODE', 'TEXT'];
+        
+        // Data arrays for positions
+        const particles = []; 
+
+        // Audio
+        let audioPlaying = false;
+        const bgm = document.getElementById('bgm');
+        bgm.volume = 0.5;
+
+        // Interaction
+        let mouseDownTime = 0;
+
+        init();
+
+        function init() {
+            // 1. Scene Setup
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x050505);
+            scene.fog = new THREE.FogExp2(0x050505, 0.02);
+
+            camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.set(0, 10, 60);
+
+            renderer = new THREE.WebGLRenderer({ antialias: false });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.toneMapping = THREE.ReinhardToneMapping;
+            document.body.appendChild(renderer.domElement);
+
+            // 2. Controls
+            controls = new OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.05;
+            controls.autoRotate = true;
+            controls.autoRotateSpeed = 1.0;
+            controls.maxPolarAngle = Math.PI / 2 + 0.1;
+
+            // 3. Lighting
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.2);
+            scene.add(ambientLight);
+
+            const pointLight = new THREE.PointLight(0xffaa00, 2000, 100);
+            pointLight.position.set(10, 20, 10);
+            scene.add(pointLight);
+
+            const pointLight2 = new THREE.PointLight(0xff0000, 1000, 100);
+            pointLight2.position.set(-10, 10, -10);
+            scene.add(pointLight2);
+            
+            const dirLight = new THREE.DirectionalLight(0xffffff, 2);
+            dirLight.position.set(0, 50, 20);
+            scene.add(dirLight);
+
+            // 4. Post Processing
+            const renderScene = new RenderPass(scene, camera);
+            const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 1.5, 0.4, 0.85);
+            bloomPass.threshold = 0.2;
+            bloomPass.strength = 1.2;
+            bloomPass.radius = 0.5;
+
+            composer = new EffectComposer(renderer);
+            composer.addPass(renderScene);
+            composer.addPass(bloomPass);
+
+            // 5. Materials & Geometry
+            const sphereMat = new THREE.MeshStandardMaterial({
+                roughness: 0.2,
+                metalness: 0.9,
+                color: 0xffffff
+            });
+
+            const cubeMat = new THREE.MeshStandardMaterial({
+                roughness: 0.3,
+                metalness: 0.8,
+                color: 0xffffff
+            });
+
+            const sphereGeo = new THREE.SphereGeometry(0.3, 16, 16);
+            const cubeGeo = new THREE.BoxGeometry(0.5, 0.5, 0.5);
+
+            const halfCount = CONFIG.particleCount / 2;
+            sphereMesh = new THREE.InstancedMesh(sphereGeo, sphereMat, halfCount);
+            cubeMesh = new THREE.InstancedMesh(cubeGeo, cubeMat, halfCount);
+
+            sphereMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+            cubeMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+
+            scene.add(sphereMesh);
+            scene.add(cubeMesh);
+
+            // 6. Top Decoration
+            const topGeo = new THREE.OctahedronGeometry(1.5, 0);
+            const topMat = new THREE.MeshStandardMaterial({
+                color: 0xffff00,
+                emissive: 0xffaa00,
+                emissiveIntensity: 0.5,
+                metalness: 1.0,
+                roughness: 0.1
+            });
+            topStar = new THREE.Mesh(topGeo, topMat);
+            topStar.position.set(0, CONFIG.treeHeight + 1, 0);
+            scene.add(topStar);
+
+            // 7. Initialize Particles
+            initParticles();
+
+            // Remove loader
+            const loaderDiv = document.getElementById('loader');
+            loaderDiv.style.opacity = '0';
+            setTimeout(() => loaderDiv.remove(), 1000);
+
+            // 8. Event Listeners
+            window.addEventListener('resize', onWindowResize);
+            document.addEventListener('pointerdown', () => { mouseDownTime = Date.now(); });
+            document.addEventListener('pointerup', (e) => {
+                const clickDuration = Date.now() - mouseDownTime;
+                if (clickDuration < 200) {
+                    handleClick();
+                }
+            });
+
+            animate();
+        }
+
+        function initParticles() {
+            // Generate Targets
+            const treeTargets = generateTreePositions();
+            const explodeTargets = generateExplodePositions();
+            // Using Canvas to generate Chinese text positions
+            const textTargets = generateTextPositionsFromCanvas("圣诞快乐");
+
+            let sIdx = 0;
+            let cIdx = 0;
+
+            for (let i = 0; i < CONFIG.particleCount; i++) {
+                const isSphere = i % 2 === 0;
+                
+                if (isSphere) {
+                    if (Math.random() > 0.3) {
+                        sphereMesh.setColorAt(sIdx, CONFIG.colors.gold);
+                    } else {
+                        sphereMesh.setColorAt(sIdx, CONFIG.colors.red);
+                    }
+                    sIdx++;
+                } else {
+                    if (Math.random() > 0.4) {
+                        cubeMesh.setColorAt(cIdx, CONFIG.colors.green);
+                    } else {
+                        cubeMesh.setColorAt(cIdx, CONFIG.colors.gold);
+                    }
+                    cIdx++;
+                }
+
+                particles.push({
+                    type: isSphere ? 'sphere' : 'cube',
+                    index: isSphere ? sIdx - 1 : cIdx - 1,
+                    pos: treeTargets[i].clone(),
+                    rot: new THREE.Euler(Math.random()*Math.PI, Math.random()*Math.PI, 0),
+                    targets: [
+                        treeTargets[i],
+                        explodeTargets[i],
+                        textTargets[i]
+                    ],
+                    speed: 0.02 + Math.random() * 0.04
+                });
+            }
+
+            sphereMesh.instanceColor.needsUpdate = true;
+            cubeMesh.instanceColor.needsUpdate = true;
+        }
+
+        function generateTextPositionsFromCanvas(text) {
+            // 1. Create a virtual canvas
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+            
+            const width = 1000;
+            const height = 500; // Increased height to prevent vertical clipping
+            canvas.width = width;
+            canvas.height = height;
+
+            // 2. Draw Text
+            ctx.fillStyle = '#000000'; // Black bg
+            ctx.fillRect(0, 0, width, height);
+            
+            ctx.fillStyle = '#ffffff'; // White text
+            ctx.font = 'bold 200px "Microsoft YaHei", "Heiti SC", "SimHei", sans-serif'; 
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(text, width / 2, height / 2);
+
+            // 3. Extract Pixel Data
+            const imageData = ctx.getImageData(0, 0, width, height);
+            const data = imageData.data;
+            const validPixels = [];
+
+            // 4. Sample pixels
+            const step = 4;
+            for (let y = 0; y < height; y += step) {
+                for (let x = 0; x < width; x += step) {
+                    const i = (y * width + x) * 4;
+                    if (data[i] > 128) {
+                        validPixels.push({
+                            x: (x - width / 2),
+                            y: -(y - height / 2)
+                        });
+                    }
+                }
+            }
+            
+            // KEY FIX: Shuffle the pixels!
+            // If we don't shuffle, we take pixels top-to-bottom. If we run out of particles,
+            // the bottom of the text gets cut off. Shuffling ensures uniform distribution.
+            for (let i = validPixels.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [validPixels[i], validPixels[j]] = [validPixels[j], validPixels[i]];
+            }
+
+            // 5. Map pixels to particles
+            const positions = [];
+            const scale = 0.06; 
+
+            for (let i = 0; i < CONFIG.particleCount; i++) {
+                if (validPixels.length > 0) {
+                    // Modulo ensures we wrap around if particles > pixels (rare for complex text)
+                    // But now that it is shuffled, even if particles < pixels, we get a random sample of the WHOLE text
+                    const sample = validPixels[i % validPixels.length];
+                    
+                    const jitter = 0.5; 
+                    positions.push(new THREE.Vector3(
+                        sample.x * scale, 
+                        sample.y * scale, 
+                        (Math.random() - 0.5) * jitter
+                    ));
+                } else {
+                    positions.push(new THREE.Vector3(0, 0, 0));
+                }
+            }
+            return positions;
+        }
+
+        function generateTreePositions() {
+            const positions = [];
+            for (let i = 0; i < CONFIG.particleCount; i++) {
+                const hNorm = i / CONFIG.particleCount; 
+                const y = hNorm * CONFIG.treeHeight;
+                const r = (1 - hNorm) * CONFIG.treeRadius;
+                const theta = i * 0.5 + Math.random() * 0.5;
+
+                const x = r * Math.cos(theta);
+                const z = r * Math.sin(theta);
+
+                const jitter = 0.5;
+                positions.push(new THREE.Vector3(
+                    x + (Math.random() - 0.5) * jitter,
+                    y - (CONFIG.treeHeight / 2),
+                    z + (Math.random() - 0.5) * jitter
+                ));
+            }
+            return positions;
+        }
+
+        function generateExplodePositions() {
+            const positions = [];
+            for (let i = 0; i < CONFIG.particleCount; i++) {
+                const u = Math.random();
+                const v = Math.random();
+                const theta = 2 * Math.PI * u;
+                const phi = Math.acos(2 * v - 1);
+                const r = 30 + Math.random() * 30;
+
+                const x = r * Math.sin(phi) * Math.cos(theta);
+                const y = r * Math.sin(phi) * Math.sin(theta);
+                const z = r * Math.cos(phi);
+
+                positions.push(new THREE.Vector3(x, y, z));
+            }
+            return positions;
+        }
+
+        function handleClick() {
+            if (!audioPlaying) {
+                bgm.play().then(() => {
+                    audioPlaying = true;
+                    document.getElementById('instruction').style.display = 'none';
+                }).catch(e => console.log("Audio prevented"));
+            }
+
+            currentState = (currentState + 1) % 3;
+            
+            if (currentState === 2) {
+                controls.autoRotateSpeed = 0.5;
+            } else {
+                controls.autoRotateSpeed = 2.0;
+            }
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            composer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            const time = Date.now() * 0.001;
+
+            if (topStar) {
+                topStar.rotation.y = time;
+                topStar.rotation.z = Math.sin(time * 2) * 0.2;
+                const scale = 1 + Math.sin(time * 3) * 0.1;
+                topStar.scale.set(scale, scale, scale);
+            }
+
+            particles.forEach(p => {
+                const target = p.targets[currentState];
+                
+                p.pos.lerp(target, p.speed);
+                p.rot.x += 0.01;
+                p.rot.y += 0.01;
+
+                dummy.position.copy(p.pos);
+                dummy.rotation.set(p.rot.x, p.rot.y, p.rot.z);
+                
+                let scale = 1;
+                if (currentState === 1) scale = 0.5;
+                if (currentState === 2) scale = 0.8; 
+                
+                dummy.scale.set(scale, scale, scale);
+                dummy.updateMatrix();
+
+                if (p.type === 'sphere') {
+                    sphereMesh.setMatrixAt(p.index, dummy.matrix);
+                } else {
+                    cubeMesh.setMatrixAt(p.index, dummy.matrix);
+                }
+            });
+
+            sphereMesh.instanceMatrix.needsUpdate = true;
+            cubeMesh.instanceMatrix.needsUpdate = true;
+
+            controls.update();
+            composer.render();
+        }
+
+    </script>
+</body>
+</html>
